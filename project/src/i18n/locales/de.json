@@ -1,0 +1,21 @@
+{
+  "nav": {
+    "swipe": "Wischen",
+    "likes": "Likes",
+    "messages": "Nachrichten",
+    "profile": "Mein Profil",
+    "logout": "Abmelden",
+    "login": "Anmelden",
+    "signup": "Registrieren"
+  },
+  "auth": {
+    "email": "E-Mail",
+    "password": "Passwort",
+    "loginTitle": "Anmelden",
+    "signupTitle": "Registrieren",
+    "loginButton": "Anmelden",
+    "signupButton": "Registrieren",
+    "noAccount": "Noch kein Konto?",
+    "hasAccount": "Bereits ein Konto?"
+  }
+}

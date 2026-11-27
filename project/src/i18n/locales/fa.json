@@ -1,0 +1,21 @@
+{
+  "nav": {
+    "swipe": "سوایپ",
+    "likes": "علاقه‌ها",
+    "messages": "پیام‌ها",
+    "profile": "پروفایل من",
+    "logout": "خروج",
+    "login": "ورود",
+    "signup": "ثبت‌نام"
+  },
+  "auth": {
+    "email": "ایمیل",
+    "password": "رمز عبور",
+    "loginTitle": "ورود",
+    "signupTitle": "ثبت‌نام",
+    "loginButton": "ورود",
+    "signupButton": "ثبت‌نام",
+    "noAccount": "حساب ندارید؟",
+    "hasAccount": "حساب دارید؟"
+  }
+}
