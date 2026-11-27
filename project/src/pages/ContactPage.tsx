@@ -8,22 +8,21 @@ export function ContactPage() {
         <p>اگر سوال یا مشکلی داشتید، از طریق ایمیل با ما در ارتباط باشید.</p>
       </div>
 
-      <div className="card stack" style={{ maxWidth: 480, margin: '0 auto' }}>
-        <div className="field">
-          <h3>ایمیل پشتیبانی</h3>
-          <p>برای هرگونه سوال، پیشنهاد یا گزارش مشکل، ایمیل بزنید.</p>
-          <a
-            href="mailto:info@hamdeleman.com"
-            className="btn btn-primary"
-            style={{ display: 'inline-block', marginTop: 8 }}
-          >
-            info@hamdeleman.com
-          </a>
-        </div>
+      <div className="card" style={{ maxWidth: '480px', margin: '2rem auto', padding: '2rem', textAlign: 'center' }}>
+        <h2>ایمیل پشتیبانی</h2>
+        <p>برای هرگونه سوال، پیشنهاد یا گزارش مشکل، ایمیل بزنید.</p>
 
-        <div style={{ marginTop: 24 }}>
-          <Link to="/" className="btn btn-ghost">بازگشت به صفحه اصلی</Link>
-        </div>
+        <a
+          href="mailto:Hamdelemann@gmail.com"
+          className="btn btn-primary btn-block"
+          style={{ margin: '1.5rem 0' }}
+        >
+          Hamdelemann@gmail.com
+        </a>
+
+        <Link to="/" className="meta">
+          بازگشت به صفحه اصلی
+        </Link>
       </div>
     </div>
   );
