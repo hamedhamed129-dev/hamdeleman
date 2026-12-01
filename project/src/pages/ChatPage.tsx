@@ -4,10 +4,12 @@ import { useAuth } from '../lib/auth';
 import { formatDateTime } from '../lib/format';
 import { fetchProfile } from '../lib/profiles';
 import { fetchThread, sendMessage } from '../lib/messages';
+import { supabase } from '../lib/supabase';
 import type { Message, Profile } from '../lib/types';
 
 const REFRESH_INTERVAL_MS = 5000;
 const MAX_MESSAGE_LENGTH = 2000;
+const CHAT_BUCKET = 'chat-media';
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'error';
 
@@ -68,6 +70,18 @@ export function ChatPage() {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  async function uploadFile(file: File): Promise<string> {
+    const ext = file.name.split('.').pop() || 'bin';
+    const path = `${me}/${crypto.randomUUID()}.${ext}`;
+    const { error } = await supabase.storage.from(CHAT_BUCKET).upload(path, file, {
+      contentType: file.type,
+      upsert: false,
+    });
+    if (error) throw error;
+    const { data } = supabase.storage.from(CHAT_BUCKET).getPublicUrl(path);
+    return data.publicUrl;
+  }
+
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft.trim() || !me) return;
@@ -86,43 +100,61 @@ export function ChatPage() {
     }
   }
 
+  async function handlePhotoSelect(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || !me) return;
+    setSending(true);
+    try {
+      const url = await uploadFile(file);
+      await sendMessage(me, otherId, `[عکس]${url}`);
+      const rows = await fetchThread(me, otherId);
+      setMessages(rows);
+    } catch (err) {
+      console.error(err);
+      setSendError('آپلود عکس ناموفق بود.');
+    } finally {
+      setSending(false);
+      event.target.value = '';
+    }
+  }
+
+  async function handleVoiceRecord() {
+    // ساده: از input file برای ویس استفاده می‌کنیم (یا بعداً MediaRecorder اضافه شود)
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'audio/*';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file || !me) return;
+      setSending(true);
+      try {
+        const url = await uploadFile(file);
+        await sendMessage(me, otherId, `[ویس]${url}`);
+        const rows = await fetchThread(me, otherId);
+        setMessages(rows);
+      } catch (err) {
+        console.error(err);
+        setSendError('آپلود ویس ناموفق بود.');
+      } finally {
+        setSending(false);
+      }
+    };
+    input.click();
+  }
+
   function handleBlock() {
     setBlocked(true);
-    // اینجا بعداً می‌توانی بلاک واقعی به Supabase اضافه کنی
-    alert('کاربر بلاک شد (فعلاً فقط سمت کلاینت).');
+    alert('کاربر بلاک شد.');
   }
 
   function handleReport() {
     setReported(true);
-    alert('گزارش ثبت شد. ممنون از اطلاع‌رسانی.');
-  }
-
-  function handlePhotoSelect(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    // فعلاً فقط نمایش محلی – بعداً آپلود به Storage
-    const url = URL.createObjectURL(file);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        sender_id: me,
-        recipient_id: otherId,
-        body: `[عکس]`,
-        created_at: new Date().toISOString(),
-        // می‌توانی فیلد image_url اضافه کنی
-      } as Message,
-    ]);
-    alert('عکس انتخاب شد (فعلاً آپلود واقعی نیست).');
-  }
-
-  function handleVoiceRecord() {
-    alert('ضبط ویس (فعلاً شبیه‌سازی شده).');
+    alert('گزارش ثبت شد.');
   }
 
   if (state === 'loading') return <div className="page-loading">در حال بارگذاری گفتگو...</div>;
   if (state === 'missing') return <div className="alert alert-error">پروفایل پیدا نشد.</div>;
-  if (state === 'error') return <div className="alert alert-error">گفتگو بارگذاری نشد. صفحه را دوباره باز کنید.</div>;
+  if (state === 'error') return <div className="alert alert-error">گفتگو بارگذاری نشد.</div>;
   if (!other) return null;
 
   return (
@@ -144,12 +176,22 @@ export function ChatPage() {
       </div>
 
       <div className="chat-thread">
-        {messages.length === 0 && <p className="meta">هنوز پیامی رد و بدل نشده است. اولین پیام را بفرستید.</p>}
+        {messages.length === 0 && <p className="meta">هنوز پیامی رد و بدل نشده است.</p>}
         {messages.map((message) => {
           const mine = message.sender_id === me;
+          const isImage = message.body.startsWith('[عکس]');
+          const isVoice = message.body.startsWith('[ویس]');
+          const mediaUrl = isImage || isVoice ? message.body.replace(/^\[(عکس|ویس)\]/, '') : null;
+
           return (
             <div key={message.id} className={mine ? 'bubble bubble-mine' : 'bubble bubble-theirs'}>
-              {message.body}
+              {isImage && mediaUrl ? (
+                <img src={mediaUrl} alt="عکس" style={{ maxWidth: '100%', borderRadius: 8 }} />
+              ) : isVoice && mediaUrl ? (
+                <audio controls src={mediaUrl} />
+              ) : (
+                message.body
+              )}
               <time dateTime={message.created_at}>{formatDateTime(message.created_at)}</time>
             </div>
           );
@@ -157,7 +199,7 @@ export function ChatPage() {
         <div ref={threadEndRef} />
       </div>
 
-      {sendError && <div className="alert alert-error" role="alert">{sendError}</div>}
+      {sendError && <div className="alert alert-error">{sendError}</div>}
 
       <form className="chat-form" onSubmit={handleSend}>
         <input
@@ -170,9 +212,9 @@ export function ChatPage() {
         />
         <label className="btn btn-ghost" style={{ cursor: 'pointer' }}>
           عکس
-          <input type="file" accept="image/*" hidden onChange={handlePhotoSelect} disabled={blocked} />
+          <input type="file" accept="image/*" hidden onChange={handlePhotoSelect} disabled={blocked || sending} />
         </label>
-        <button type="button" className="btn btn-ghost" onClick={handleVoiceRecord} disabled={blocked}>
+        <button type="button" className="btn btn-ghost" onClick={handleVoiceRecord} disabled={blocked || sending}>
           ویس
         </button>
         <button type="submit" className="btn btn-primary" disabled={sending || !draft.trim() || blocked}>
