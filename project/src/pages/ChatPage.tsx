@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import emailjs from '@emailjs/browser';
 import { useAuth } from '../lib/auth';
 import { formatDateTime } from '../lib/format';
 import { fetchProfile } from '../lib/profiles';
 import { fetchThread, sendMessage } from '../lib/messages';
-import { supabase } from '../lib/supabase';
 import type { Message, Profile } from '../lib/types';
 
 const REFRESH_INTERVAL_MS = 5000;
 const MAX_MESSAGE_LENGTH = 2000;
-const CHAT_BUCKET = 'chat-media';
+
+const EMAILJS_SERVICE_ID = 'service_qmiakha';
+const EMAILJS_TEMPLATE_ID = 'template_yui9sk9';
+const EMAILJS_PUBLIC_KEY = 'tVOqKL-An5pzeEsmn';
 
 type LoadState = 'loading' | 'ready' | 'missing' | 'error';
 
@@ -24,20 +27,21 @@ export function ChatPage() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [blocked, setBlocked] = useState(false);
-  const [reported, setReported] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [reportText, setReportText] = useState('');
+  const [sendingReport, setSendingReport] = useState(false);
   const threadEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!me) return;
     let active = true;
 
-    const refreshThread = async () => {
+    const refresh = async () => {
       try {
         const rows = await fetchThread(me, otherId);
         if (active) setMessages(rows);
-      } catch (err) {
-        console.error(err);
+      } catch (e) {
+        console.error(e);
       }
     };
 
@@ -51,18 +55,18 @@ export function ChatPage() {
           return;
         }
         setOther(profile);
-        await refreshThread();
-        setState('ready');
-      } catch (err) {
-        console.error(err);
+        await refresh();
+        if (active) setState('ready');
+      } catch (e) {
+        console.error(e);
         if (active) setState('error');
       }
     })();
 
-    const interval = setInterval(refreshThread, REFRESH_INTERVAL_MS);
+    const timer = setInterval(refresh, REFRESH_INTERVAL_MS);
     return () => {
       active = false;
-      clearInterval(interval);
+      clearInterval(timer);
     };
   }, [me, otherId]);
 
@@ -70,129 +74,125 @@ export function ChatPage() {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  async function uploadFile(file: File): Promise<string> {
-    const ext = file.name.split('.').pop() || 'bin';
-    const path = `${me}/${crypto.randomUUID()}.${ext}`;
-    const { error } = await supabase.storage.from(CHAT_BUCKET).upload(path, file, {
-      contentType: file.type,
-      upsert: false,
-    });
-    if (error) throw error;
-    const { data } = supabase.storage.from(CHAT_BUCKET).getPublicUrl(path);
-    return data.publicUrl;
-  }
+  async function handleSend(e: FormEvent) {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
 
-  async function handleSend(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft.trim() || !me) return;
     setSending(true);
     setSendError(null);
     try {
-      await sendMessage(me, otherId, draft.trim());
+      await sendMessage(me, otherId, text);
       setDraft('');
       const rows = await fetchThread(me, otherId);
       setMessages(rows);
-    } catch (err) {
-      console.error(err);
-      setSendError('ارسال پیام ناموفق بود.');
+    } catch (e) {
+      console.error(e);
+      setSendError('ارسال پیام انجام نشد.');
     } finally {
       setSending(false);
     }
   }
 
-  async function handlePhotoSelect(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file || !me) return;
-    setSending(true);
+  async function sendReport() {
+    if (!other || sendingReport) return;
+    setSendingReport(true);
+
     try {
-      const url = await uploadFile(file);
-      await sendMessage(me, otherId, `[عکس]${url}`);
-      const rows = await fetchThread(me, otherId);
-      setMessages(rows);
-    } catch (err) {
-      console.error(err);
-      setSendError('آپلود عکس ناموفق بود.');
+      await emailjs.send(
+        EMAILJS_SERVICE_ID,
+        EMAILJS_TEMPLATE_ID,
+        {
+          reported_user: other.display_name,
+          reported_user_id: other.id,
+          reporter_id: me,
+          message: reportText.trim() || 'بدون توضیح',
+        },
+        EMAILJS_PUBLIC_KEY
+      );
+      alert('گزارش ارسال شد.');
+      setShowReport(false);
+      setReportText('');
+    } catch (e) {
+      console.error(e);
+      alert('ارسال گزارش انجام نشد.');
     } finally {
-      setSending(false);
-      event.target.value = '';
+      setSendingReport(false);
     }
   }
 
-  async function handleVoiceRecord() {
-    // ساده: از input file برای ویس استفاده می‌کنیم (یا بعداً MediaRecorder اضافه شود)
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'audio/*';
-    input.onchange = async () => {
-      const file = input.files?.[0];
-      if (!file || !me) return;
-      setSending(true);
-      try {
-        const url = await uploadFile(file);
-        await sendMessage(me, otherId, `[ویس]${url}`);
-        const rows = await fetchThread(me, otherId);
-        setMessages(rows);
-      } catch (err) {
-        console.error(err);
-        setSendError('آپلود ویس ناموفق بود.');
-      } finally {
-        setSending(false);
-      }
-    };
-    input.click();
-  }
-
-  function handleBlock() {
-    setBlocked(true);
-    alert('کاربر بلاک شد.');
-  }
-
-  function handleReport() {
-    setReported(true);
-    alert('گزارش ثبت شد.');
-  }
-
-  if (state === 'loading') return <div className="page-loading">در حال بارگذاری گفتگو...</div>;
-  if (state === 'missing') return <div className="alert alert-error">پروفایل پیدا نشد.</div>;
-  if (state === 'error') return <div className="alert alert-error">گفتگو بارگذاری نشد.</div>;
-  if (!other) return null;
+  if (state === 'loading') return <div className="page-loading">در حال بارگذاری...</div>;
+  if (state === 'missing') return <div className="alert alert-error">کاربر پیدا نشد.</div>;
+  if (state === 'error' || !other) return <div className="alert alert-error">خطا در بارگذاری گفتگو.</div>;
 
   return (
     <div className="chat page-enter">
-      <div className="chat-header">
+      <div className="chat-header" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
         <Link to="/messages" className="btn btn-ghost">بازگشت</Link>
-        <div>
+        <div style={{ flex: 1 }}>
           <h1>{other.display_name}</h1>
           <Link to={`/people/${other.id}`} className="meta">مشاهده پروفایل</Link>
         </div>
-        <div style={{ marginInlineStart: 'auto', display: 'flex', gap: '8px' }}>
-          <button className="btn btn-ghost" onClick={handleReport} disabled={reported}>
-            {reported ? 'گزارش شد' : 'گزارش'}
-          </button>
-          <button className="btn btn-ghost" onClick={handleBlock} disabled={blocked}>
-            {blocked ? 'بلاک شد' : 'بلاک'}
-          </button>
-        </div>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => setShowReport(true)}
+          style={{ color: '#c0392b', fontWeight: 600 }}
+        >
+          گزارش
+        </button>
       </div>
+
+      {showReport && (
+        <div style={{
+          margin: '12px 0',
+          padding: '16px',
+          background: '#fff5f5',
+          border: '1px solid #f5c2c2',
+          borderRadius: '8px'
+        }}>
+          <label style={{ display: 'block', marginBottom: '8px', fontWeight: 600 }}>
+            دلیل گزارش:
+          </label>
+          <textarea
+            value={reportText}
+            onChange={(e) => setReportText(e.target.value)}
+            placeholder="مثلاً: پیام‌های نامناسب، اسپم و ..."
+            rows={3}
+            style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid #ddd', marginBottom: '12px' }}
+          />
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={sendReport}
+              disabled={sendingReport}
+            >
+              {sendingReport ? 'در حال ارسال...' : 'ارسال گزارش'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setShowReport(false);
+                setReportText('');
+              }}
+              disabled={sendingReport}
+            >
+              انصراف
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="chat-thread">
         {messages.length === 0 && <p className="meta">هنوز پیامی رد و بدل نشده است.</p>}
-        {messages.map((message) => {
-          const mine = message.sender_id === me;
-          const isImage = message.body.startsWith('[عکس]');
-          const isVoice = message.body.startsWith('[ویس]');
-          const mediaUrl = isImage || isVoice ? message.body.replace(/^\[(عکس|ویس)\]/, '') : null;
-
+        {messages.map((m) => {
+          const mine = m.sender_id === me;
           return (
-            <div key={message.id} className={mine ? 'bubble bubble-mine' : 'bubble bubble-theirs'}>
-              {isImage && mediaUrl ? (
-                <img src={mediaUrl} alt="عکس" style={{ maxWidth: '100%', borderRadius: 8 }} />
-              ) : isVoice && mediaUrl ? (
-                <audio controls src={mediaUrl} />
-              ) : (
-                message.body
-              )}
-              <time dateTime={message.created_at}>{formatDateTime(message.created_at)}</time>
+            <div key={m.id} className={mine ? 'bubble bubble-mine' : 'bubble bubble-theirs'}>
+              {m.body}
+              <time dateTime={m.created_at}>{formatDateTime(m.created_at)}</time>
             </div>
           );
         })}
@@ -208,16 +208,8 @@ export function ChatPage() {
           value={draft}
           maxLength={MAX_MESSAGE_LENGTH}
           onChange={(e) => setDraft(e.target.value)}
-          disabled={blocked}
         />
-        <label className="btn btn-ghost" style={{ cursor: 'pointer' }}>
-          عکس
-          <input type="file" accept="image/*" hidden onChange={handlePhotoSelect} disabled={blocked || sending} />
-        </label>
-        <button type="button" className="btn btn-ghost" onClick={handleVoiceRecord} disabled={blocked || sending}>
-          ویس
-        </button>
-        <button type="submit" className="btn btn-primary" disabled={sending || !draft.trim() || blocked}>
+        <button type="submit" className="btn btn-primary" disabled={sending || !draft.trim()}>
           ارسال
         </button>
       </form>
