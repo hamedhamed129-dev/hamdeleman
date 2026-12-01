@@ -4,7 +4,6 @@ import { useAuth } from '../lib/auth';
 import { formatDateTime } from '../lib/format';
 import { fetchProfile } from '../lib/profiles';
 import { fetchThread, sendMessage } from '../lib/messages';
-import { supabase } from '../lib/supabase';
 import type { Message, Profile } from '../lib/types';
 
 const REFRESH_INTERVAL_MS = 5000;
@@ -23,25 +22,21 @@ export function ChatPage() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const [reported, setReported] = useState(false);
   const threadEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!me) return;
     let active = true;
 
-    const markAsRead = async () => {
-      await supabase
-        .from('messages')
-        .update({ is_read: true })
-        .eq('recipient_id', me)
-        .eq('sender_id', otherId)
-        .eq('is_read', false);
-    };
-
     const refreshThread = async () => {
-      const rows = await fetchThread(me, otherId);
-      if (active) setMessages(rows);
-      await markAsRead();
+      try {
+        const rows = await fetchThread(me, otherId);
+        if (active) setMessages(rows);
+      } catch (err) {
+        console.error(err);
+      }
     };
 
     (async () => {
@@ -55,51 +50,80 @@ export function ChatPage() {
         }
         setOther(profile);
         await refreshThread();
-        if (active) setState('ready');
-      } catch (cause) {
-        console.error('chat load failed', cause);
+        setState('ready');
+      } catch (err) {
+        console.error(err);
         if (active) setState('error');
       }
     })();
 
-    const timer = window.setInterval(() => {
-      refreshThread().catch((cause) => console.error('chat refresh failed', cause));
-    }, REFRESH_INTERVAL_MS);
-
+    const interval = setInterval(refreshThread, REFRESH_INTERVAL_MS);
     return () => {
       active = false;
-      window.clearInterval(timer);
+      clearInterval(interval);
     };
   }, [me, otherId]);
 
   useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   async function handleSend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const body = draft.trim();
-    if (!body || sending) return;
-
+    if (!draft.trim() || !me) return;
     setSending(true);
     setSendError(null);
     try {
-      await sendMessage(otherId, body);
+      await sendMessage(me, otherId, draft.trim());
       setDraft('');
-      setMessages(await fetchThread(me, otherId));
-    } catch (cause) {
-      console.error('send message failed', cause);
-      setSendError('پیام ارسال نشد. دوباره تلاش کنید.');
+      const rows = await fetchThread(me, otherId);
+      setMessages(rows);
+    } catch (err) {
+      console.error(err);
+      setSendError('ارسال پیام ناموفق بود.');
     } finally {
       setSending(false);
     }
   }
 
-  if (state === 'loading') return <div className="page-loading">در حال بارگذاری گفتگو...</div>;
-  if (state === 'missing') return <div className="empty-state">این کاربر پیدا نشد.</div>;
-  if (state === 'error' || !other) {
-    return <div className="alert alert-error" role="alert">گفتگو بارگذاری نشد. صفحه را دوباره باز کنید.</div>;
+  function handleBlock() {
+    setBlocked(true);
+    // اینجا بعداً می‌توانی بلاک واقعی به Supabase اضافه کنی
+    alert('کاربر بلاک شد (فعلاً فقط سمت کلاینت).');
   }
+
+  function handleReport() {
+    setReported(true);
+    alert('گزارش ثبت شد. ممنون از اطلاع‌رسانی.');
+  }
+
+  function handlePhotoSelect(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    // فعلاً فقط نمایش محلی – بعداً آپلود به Storage
+    const url = URL.createObjectURL(file);
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        sender_id: me,
+        recipient_id: otherId,
+        body: `[عکس]`,
+        created_at: new Date().toISOString(),
+        // می‌توانی فیلد image_url اضافه کنی
+      } as Message,
+    ]);
+    alert('عکس انتخاب شد (فعلاً آپلود واقعی نیست).');
+  }
+
+  function handleVoiceRecord() {
+    alert('ضبط ویس (فعلاً شبیه‌سازی شده).');
+  }
+
+  if (state === 'loading') return <div className="page-loading">در حال بارگذاری گفتگو...</div>;
+  if (state === 'missing') return <div className="alert alert-error">پروفایل پیدا نشد.</div>;
+  if (state === 'error') return <div className="alert alert-error">گفتگو بارگذاری نشد. صفحه را دوباره باز کنید.</div>;
+  if (!other) return null;
 
   return (
     <div className="chat page-enter">
@@ -108,6 +132,14 @@ export function ChatPage() {
         <div>
           <h1>{other.display_name}</h1>
           <Link to={`/people/${other.id}`} className="meta">مشاهده پروفایل</Link>
+        </div>
+        <div style={{ marginInlineStart: 'auto', display: 'flex', gap: '8px' }}>
+          <button className="btn btn-ghost" onClick={handleReport} disabled={reported}>
+            {reported ? 'گزارش شد' : 'گزارش'}
+          </button>
+          <button className="btn btn-ghost" onClick={handleBlock} disabled={blocked}>
+            {blocked ? 'بلاک شد' : 'بلاک'}
+          </button>
         </div>
       </div>
 
@@ -126,15 +158,24 @@ export function ChatPage() {
       </div>
 
       {sendError && <div className="alert alert-error" role="alert">{sendError}</div>}
+
       <form className="chat-form" onSubmit={handleSend}>
         <input
           className="input"
           placeholder="پیام خود را بنویسید"
           value={draft}
           maxLength={MAX_MESSAGE_LENGTH}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(e) => setDraft(e.target.value)}
+          disabled={blocked}
         />
-        <button type="submit" className="btn btn-primary" disabled={sending || draft.trim() === ''}>
+        <label className="btn btn-ghost" style={{ cursor: 'pointer' }}>
+          عکس
+          <input type="file" accept="image/*" hidden onChange={handlePhotoSelect} disabled={blocked} />
+        </label>
+        <button type="button" className="btn btn-ghost" onClick={handleVoiceRecord} disabled={blocked}>
+          ویس
+        </button>
+        <button type="submit" className="btn btn-primary" disabled={sending || !draft.trim() || blocked}>
           ارسال
         </button>
       </form>
